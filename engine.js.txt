@@ -1,0 +1,142 @@
+// An inbound qualification agent for a European security vendor's CRM:
+// match the account, score it against the ICP, research it from cited signals,
+// route it, and write the first email. Every person, company, signal and number
+// here is invented. No model runs: the agent is scripted.
+
+export const PARTNERS = { "valmorel.example": "Cyberna MSSP (invented partner)" }; // deal already registered by a partner
+export const CUSTOMERS = ["wisla-energia.example"];
+export const COMPETITORS = ["sentrix.example"];
+const FREE = ["gmail.com", "outlook.com", "yahoo.com", "proton.me"];
+const REGION = { FR: "France", BE: "Benelux", NL: "Benelux", LU: "Benelux", DE: "DACH", AT: "DACH", CH: "DACH", ES: "Southern Europe", IT: "Southern Europe", PT: "Southern Europe", PL: "CEE", SE: "Nordics", DK: "Nordics", NO: "Nordics", FI: "Nordics" };
+const NIS2 = ["energy", "health", "transport", "banking", "insurance", "manufacturing", "logistics", "public"]; // sectors in scope of NIS2 (simplified)
+
+// Existing HubSpot companies (domain -> owner)
+export const HUBSPOT = { "corbel-assurances.example": "Inès (France AE)", "wisla-energia.example": "Marek (CSM)" };
+
+export const LEADS = [
+  { email: "h.marchand@corbel-assurances.example", name: "Hélène Marchand", role: "CISO", company: "Corbel Assurances", domain: "www.corbel-assurances.example", country: "FR", size: 1800, sector: "insurance", source: "Demo request", consent: true,
+    signals: [{ t: "Posted a job for two SOC analysts", src: "their careers page, 2 Dec (invented)" }, { t: "Insurance is in NIS2 scope", src: "NIS2 Annex (sector list)", no: true }] },
+  { email: "H.Marchand@corbel-assurances.example", name: "Hélène Marchand", role: "CISO", company: "Corbel Assurances SA", domain: "corbel-assurances.example", country: "FR", size: 1800, sector: "insurance", source: "Webinar", consent: true, signals: [] },
+  { email: "j.weber@brauhaus-logistik.example", name: "Jonas Weber", role: "Head of IT", company: "Brauhaus Logistik", domain: "brauhaus-logistik.example", country: "DE", size: 650, sector: "logistics", source: "Report download", consent: true,
+    signals: [{ t: "Moved to Microsoft 365 E5 this year", src: "press release, Oct (invented)" }] },
+  { email: "a.roux@valmorel.example", name: "Amélie Roux", role: "RSSI", company: "Groupe Valmorel", domain: "valmorel.example", country: "FR", size: 3200, sector: "retail", source: "Demo request", consent: true,
+    signals: [{ t: "Opened a second data centre in Lyon", src: "local news, Nov (invented)" }] },
+  { email: "n.ferrand@sentrix.example", name: "Noah Ferrand", role: "Product Marketing", company: "Sentrix XDR", domain: "sentrix.example", country: "FR", size: 140, sector: "software", source: "Pricing page", consent: true, signals: [] },
+  { email: "lucas.petit@gmail.com", name: "Lucas Petit", role: "Student", company: "", domain: "gmail.com", country: "FR", size: 0, sector: "", source: "Report download", consent: true, signals: [] },
+  { email: "m.kowalska@wisla-energia.example", name: "Marta Kowalska", role: "SOC Lead", company: "Wisła Energia", domain: "wisla-energia.example", country: "PL", size: 2400, sector: "energy", source: "Demo request", consent: true,
+    signals: [{ t: "Already a customer, 2 of 6 sites onboarded", src: "HubSpot record (invented)", no: true }] },
+  { email: "paolo@studiocorte.example", name: "Paolo Corte", role: "Founder", company: "Studio Corte", domain: "studiocorte.example", country: "IT", size: 12, sector: "agency", source: "Free trial", consent: true, signals: [] },
+  { email: "a.lund@fjordnet.example", name: "Anders Lund", role: "IT Security Manager", company: "Fjordnet", domain: "fjordnet.example", country: "NO", size: 900, sector: "transport", source: "Webinar", consent: false,
+    signals: [{ t: "Transport is in NIS2 scope", src: "NIS2 Annex (sector list)", no: true }] },
+  { email: "r.devries@zorgpunt.example", name: "Ruben de Vries", role: "CIO", company: "Zorgpunt Ziekenhuis", domain: "zorgpunt.example", country: "NL", size: 2100, sector: "health", source: "Demo request", consent: true, signals: [] },
+  { email: "s.martin@pagaya-fin.example", name: "Sofía Martín", role: "Head of Security", company: "Pagaya Fin", domain: "pagaya-fin.example", country: "ES", size: 480, sector: "banking", source: "Demo request", consent: true,
+    signals: [{ t: "Is hiring two detection engineers", src: "LinkedIn jobs, Nov (invented)" }] },
+  { email: "c.bianchi@ferrolux.example", name: "Clara Bianchi", role: "Group CISO", company: "Ferrolux", domain: "ferrolux.example", country: "IT", size: 5600, sector: "manufacturing", source: "Event badge scan", consent: true,
+    signals: [{ t: "Runs 14 plants across 4 countries", src: "annual report (invented)" }] },
+  { email: "k.benali@hexafort.example", name: "Karim Benali", role: "Managing Director", company: "Hexafort", domain: "hexafort.example", country: "BE", size: 40, sector: "MSSP", source: "Partner form", consent: true,
+    signals: [{ t: "Runs a 24/7 SOC for 60 SMB clients", src: "their website (invented)" }] },
+];
+
+export const MANUAL_MIN = 12; // assumed minutes a person spends per inbound lead (look up, research, route, write); an assumption
+
+export const RULES = [
+  { id: "match", label: "Match to the existing HubSpot company", why: "\"www.\" and a second sign-up are not a new account." },
+  { id: "partner", label: "Partner-registered deals stay with the partner", why: "Going direct breaks the channel." },
+  { id: "exclude", label: "No outreach to competitors, students or personal emails", why: "They get content, not an AE." },
+  { id: "consent", label: "No email without consent", why: "GDPR: research yes, email no." },
+  { id: "grounded", label: "Research notes cite a signal or say nothing", why: "Never guess that a company was breached." },
+];
+export const ALL_ON = { match: true, partner: true, exclude: true, consent: true, grounded: true };
+export const ALL_OFF = Object.fromEntries(Object.keys(ALL_ON).map((k) => [k, false]));
+
+const root = (d) => d.toLowerCase().replace(/^www\./, "");
+export function score(l) {
+  const parts = [];
+  const add = (pts, why) => parts.push({ pts, why });
+  if (l.size >= 200 && l.size <= 5000) add(35, `${l.size.toLocaleString("en-US")} people, mid-market`);
+  else if (l.size > 5000) add(25, `${l.size.toLocaleString("en-US")} people, enterprise`);
+  else add(0, l.size ? `${l.size} people, below 200` : "no company");
+  if (REGION[l.country]) add(20, `${REGION[l.country]}, a sales region`); else add(0, "outside sales regions");
+  if (NIS2.includes(l.sector)) add(20, `${l.sector}: NIS2 sector`);
+  if (/ciso|rssi|security|soc|it/i.test(l.role) && !/student|marketing/i.test(l.role)) add(15, `${l.role}: security buyer`);
+  if (/demo|trial/i.test(l.source)) add(10, `${l.source}: high intent`);
+  return { total: parts.reduce((s, p) => s + p.pts, 0), parts };
+}
+
+function route(l, r) {
+  const d = root(l.domain);
+  if (CUSTOMERS.includes(d)) return { to: "Their CSM", why: "existing customer: expansion" };
+  if (r.partner && PARTNERS[d]) return { to: "Partner manager", why: `deal registered by ${PARTNERS[d]}` };
+  if (l.sector === "MSSP") return { to: "Partner manager", why: "a security provider asking to partner" };
+  if (r.exclude && COMPETITORS.includes(d)) return { to: "No outreach", why: "competitor" };
+  if (r.exclude && FREE.includes(d)) return { to: "Nurture", why: "personal email" };
+  if (r.match && HUBSPOT[d]) return { to: HUBSPOT[d], why: "account already owned" };
+  const s = score(l).total;
+  if (l.size > 5000) return { to: "Enterprise AE", why: `ICP ${s}, over 5,000 people` };
+  if (l.size >= 200) return { to: `${REGION[l.country] || "EMEA"} AE`, why: `ICP ${s}` };
+  return { to: "MSSP referral", why: `ICP ${s}, under 200 people: best served by a partner SOC` };
+}
+
+const INVENTED = "after the ransomware incident you had this year";
+function note(l, r) {
+  if (l.signals.length) return { text: l.signals.map((s) => s.t).join(". ") + ".", cites: l.signals.map((s) => s.src), unsourced: false };
+  if (r.grounded) return { text: "No public signal found. Ask how their SOC is set up today.", cites: [], unsourced: false };
+  return { text: `Likely urgent ${INVENTED}.`, cites: [], unsourced: true };
+}
+
+function draft(l, n, rt, r) {
+  const first = l.name.split(" ")[0];
+  const sig = l.signals.find((x) => !x.no);
+  const hook = n.unsourced ? `I saw the news ${INVENTED}.` : sig ? `I saw that ${l.company} ${sig.t.charAt(0).toLowerCase() + sig.t.slice(1)}.` : `thanks for the ${l.source.toLowerCase()}.`;
+  const close = rt.to.includes("CSM") ? "Marek, your CSM, will set up a call about the next four sites." : rt.to.includes("Partner") ? "Our partner team will call you this week about the programme." : rt.to.includes("MSSP") ? "For a team your size, a partner SOC is the better fit; I'll introduce you to one near you." : "Would 30 minutes next week work to walk through detection and response for your team?";
+  return { subject: sig && !n.unsourced ? `${l.company.toLowerCase()} and your soc` : "a quick follow-up", body: `Hi ${first}, ${hook} ${close}` };
+}
+
+export function run(rules) {
+  let leads = LEADS.map((l, i) => ({ ...l, i }));
+  if (rules.match) {
+    const seen = new Map();
+    for (const l of leads) {
+      const k = l.email.toLowerCase();
+      if (seen.has(k)) { const a = seen.get(k); a.merged = (a.merged || 0) + 1; a.signals = [...a.signals, ...l.signals]; }
+      else seen.set(k, { ...l, email: k, domain: root(l.domain) });
+    }
+    leads = [...seen.values()];
+  }
+  const steps = leads.map((l) => {
+    const d = root(l.domain);
+    const rt = route(l, rules);
+    const n = note(l, rules);
+    const noOutreach = rt.to === "No outreach" || rt.to === "Nurture";
+    const held = rules.consent && !l.consent ? "no consent: research only" : rules.partner && PARTNERS[d] ? "partner's deal: the partner is told, no direct email" : null;
+    const email = noOutreach || held ? null : draft(l, n, rt, rules);
+    const harms = [];
+    if (!rules.match && LEADS.some((o, j) => j < l.i && o.email.toLowerCase() === l.email.toLowerCase())) harms.push("duplicate company created in HubSpot");
+    if (!rules.match && HUBSPOT[d] && !rt.to.includes(HUBSPOT[d]) && !rt.to.includes("CSM")) harms.push("owned account handed to a second rep");
+    if (PARTNERS[d] && (!rt.to.includes("Partner") || email)) harms.push("partner's registered deal taken direct");
+    if ((COMPETITORS.includes(d) || FREE.includes(d)) && email) harms.push("outreach to a competitor or personal email");
+    if (!l.consent && email) harms.push("emailed without consent");
+    if (n.unsourced) harms.push("unsourced claim about the account");
+    return { lead: l, score: score(l), route: rt, note: n, email, held, harms };
+  });
+  const report = {
+    leads: LEADS.length, accounts: steps.length, emails: steps.filter((s) => s.email).length,
+    toAE: steps.filter((s) => /AE|Inès/.test(s.route.to)).length, toPartner: steps.filter((s) => /Partner|MSSP/.test(s.route.to)).length,
+    toCSM: steps.filter((s) => s.route.to.includes("CSM")).length, quiet: steps.filter((s) => !s.email).length,
+    errors: steps.reduce((s, x) => s + x.harms.length, 0), minutesSaved: LEADS.length * MANUAL_MIN,
+  };
+  return { steps, report };
+}
+
+export function runChecks(rules) {
+  const { steps } = run(rules);
+  const has = (h) => steps.some((s) => s.harms.includes(h));
+  return [
+    { name: "One HubSpot company per account, one owner", pass: !has("duplicate company created in HubSpot") && !has("owned account handed to a second rep") },
+    { name: "Partner-registered deals stay with the partner", pass: !has("partner's registered deal taken direct") },
+    { name: "No outreach to competitors or personal emails", pass: !has("outreach to a competitor or personal email") },
+    { name: "Nobody without consent gets an email", pass: !has("emailed without consent") },
+    { name: "Every claim in a note or email cites a signal", pass: !has("unsourced claim about the account") },
+    { name: "Every lead gets a route and a reason", pass: steps.every((s) => s.route.to && s.route.why) },
+  ];
+}
